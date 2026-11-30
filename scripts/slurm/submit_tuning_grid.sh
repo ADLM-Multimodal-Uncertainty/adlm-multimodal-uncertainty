@@ -107,7 +107,6 @@ apply_actions() {
                 raw="$(sbatch --parsable --array="${ARRAY}" --job-name="$f2" \
                     --output="${OUTPUT_ROOT}/slurm/%x-%A_%a.out" \
                     --error="${OUTPUT_ROOT}/slurm/%x-%A_%a.err" \
-                    --export=ALL,DATA_ROOT="${DATA_ROOT}",OUTPUT_ROOT="${OUTPUT_ROOT}" \
                     "${REPO_DIR}/scripts/slurm/fold_ensemble_array.sbatch" \
                     "${args[@]}" \
                     "output_root=${STUDY}")"

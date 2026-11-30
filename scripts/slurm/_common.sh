@@ -34,6 +34,7 @@ adlm_resolve_data() {
         "${DATA_DIR:-}" \
         "${DATA_ROOT:+${DATA_ROOT}/pad_ufes_20}" \
         "${DATA_ROOT:+${DATA_ROOT}/pad-ufes-20}" \
+        "/vol/miltank/projects/practical_wise2627/multimodal-uncertainty/data/pad_ufes_20" \
         "/vol/miltank/users/${USER}/data/pad_ufes_20"; do
         if [[ -n "$candidate" && -f "$candidate/metadata.csv" ]]; then
             RESOLVED_DATA="$candidate"
