@@ -1,0 +1,21 @@
+mode: plan   # plan | next | analyze
+sweep_config: sweep/hyperparameter_tuning.yaml
+output_root: outputs
+study_dir: ${output_root}/hyperparameter-tuning
+runs_root: ${study_dir}/runs
+eval_split: val
+n_folds: 2
+
+# Written by scripts/slurm/submit_tuning_grid.sh before mode=next.
+jobs_file: ${study_dir}/jobs.tsv
+squeue_file: ${study_dir}/squeue.txt
+sacct_file: ${study_dir}/sacct.txt
+actions_file: ${study_dir}/next_actions.tsv
+result_file: ${study_dir}/poll_result.txt
+max_concurrent_jobs: 2
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: ${study_dir}/hydra

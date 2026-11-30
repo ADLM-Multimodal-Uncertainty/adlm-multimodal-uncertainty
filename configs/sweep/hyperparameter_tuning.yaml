@@ -1,0 +1,69 @@
+# Validation grid for the two branches the project compares.
+#
+# 3 × 3 × 2 × 3 × 2 = 108 combinations. Class-weight power includes 0, and
+# weight decay is 0.01 or 0.1. The search trains one member on fold 0.
+# Each combination is run as image-only and as image + metadata. The five-member
+# ensemble is trained later, for the locked recipe only.
+#
+# The six finished one-factor trials stay outside this grid. They already
+# measured flips, crop, mild color, and cosine at the baseline point.
+#
+# Submit on selene with scripts/slurm/submit_tuning_grid.sh after this commit
+# is pushed and pulled. Decisions use the validation split.
+
+max_combinations: 108
+n_folds: 1
+
+rationale: >
+  One member and fold 0 make a wider cross affordable. Learning rate has
+  three levels because 3e-5 underfit the baseline recipe, 1e-4 is that recipe,
+  and 3e-4 has not been trained. Class-weight power is 0, 0.5, and 1.
+  Weight decay is the baseline 0.01 and a stronger 0.1, because training
+  accuracy stays far above validation accuracy. Batch size is 16, 32, and 64.
+  Label smoothing keeps the endpoints 0 and 0.1. The five-member ensemble is
+  not part of this search.
+
+held_fixed:
+  - data/augmentation=baseline
+  - train/scheduler=plateau
+  - ensemble=single
+  - split.n_folds=2
+
+factors:
+  - name: lr
+    token: lr
+    override: train.optimizer.lr
+    levels:
+      - {value: 3.0e-5, label: "3e-5"}
+      - {value: 1.0e-4, label: "1e-4", baseline: true}
+      - {value: 3.0e-4, label: "3e-4"}
+  - name: class_weight_power
+    token: p
+    override: train.class_weight_power
+    levels:
+      - {value: 0.0, label: "0"}
+      - {value: 0.5, label: "0.5"}
+      - {value: 1.0, label: "1", baseline: true}
+  - name: label_smoothing
+    token: s
+    override: train.loss.label_smoothing
+    levels:
+      - {value: 0.0, label: "0", baseline: true}
+      - {value: 0.1, label: "0.1"}
+  - name: batch_size
+    token: b
+    override: train.batch_size
+    levels:
+      - {value: 16, label: "16"}
+      - {value: 32, label: "32", baseline: true}
+      - {value: 64, label: "64"}
+  - name: weight_decay
+    token: wd
+    override: train.optimizer.weight_decay
+    levels:
+      - {value: 0.01, label: "0.01", baseline: true}
+      - {value: 0.1, label: "0.1"}
+
+branches:
+  - {name: image_only, experiment: baseline_image_only, job_suffix: i}
+  - {name: multimodal, experiment: baseline_multimodal, job_suffix: m}

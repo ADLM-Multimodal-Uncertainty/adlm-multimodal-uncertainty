@@ -172,7 +172,66 @@ sbatch scripts/slurm/fold_ensemble_array.sbatch \
 
 Compare recipes on the validation split. `val_nll` and `val_brier` in `history.csv` are
 unweighted, so they stay comparable when the class-weight power changes. `val_loss` is the
-weighted training objective and is the early-stopping signal.
+weighted training objective and is the early-stopping signal. Class weights are rescaled to
+mean 1, so that objective stays on a similar scale across class-weight power. Label smoothing
+changes the targets, so rank those runs by negative log-likelihood.
+
+## Hyperparameter grid
+
+The grid is a full factorial of 108 combinations. Each cell is one model on fold 0, trained
+once as image-only and once as image plus metadata. The factors are learning rate
+(`3e-5`, `1e-4`, `3e-4`), class-weight power (`0`, `0.5`, `1`), label smoothing (`0`, `0.1`),
+batch size (`16`, `32`, `64`), and weight decay (`0.01`, `0.1`). The patient split stays two
+folds. Fold 1 is the check for the shortlist. The search uses one ensemble member. The
+five-member ensemble is trained after the recipe is locked. Augmentation and the plateau
+scheduler stay at the accepted baseline. The definition is
+`configs/sweep/hyperparameter_tuning.yaml`.
+
+Each cell keeps the full fold output: resolved `config.yaml`, member `history.csv`, and
+validation and test predictions. The directory is `outputs/hyperparameter-tuning/runs/<name>/`.
+`name=` is `hp<index>_<factors>_<branch>`, so a changed cell cannot overwrite another one.
+
+On selene, after `git pull` of the commit that contains the grid:
+
+```bash
+scripts/slurm/submit_tuning_grid.sh            # fill the two queuesave slots, then exit
+scripts/slurm/submit_tuning_grid.sh --watch    # poll and submit the next pair when a slot frees
+scripts/slurm/submit_tuning_grid.sh --dry-run  # print the next pair without sbatch
+```
+
+The script uses `master-queuesave` and never holds more than two jobs, counting jobs that
+are still pending. It submits the image-only and multimodal runs of one cell together. The
+first pair is the accepted baseline. The next eight pairs change one factor. Later pairs are
+the interactions. Each array is fold 0 only, and each task trains one member. A failed, cancelled, or disappeared job stops further submissions. The
+SLURM log path is printed. Delete that line from
+`/vol/miltank/users/$USER/outputs/hyperparameter-tuning/jobs.tsv` before submitting the cell
+again. Do not edit the grid while `jobs.tsv` has entries.
+
+Copy finished cells back without the checkpoints:
+
+```bash
+CLUSTER_OUTPUT_ROOT=/vol/miltank/projects/practical_wise2627/multimodal-uncertainty/outputs/hyperparameter-tuning/runs \
+  scripts/local/sync_cluster_runs.sh $(cat outputs/hyperparameter-tuning/run_groups.txt)
+```
+
+Draw the tuning figures from the validation predictions. The same command reads the six
+finished one-factor trials that already sit in `outputs/runs`:
+
+```bash
+uv run python -m src.tune mode=plan
+uv run python -m src.tune mode=analyze \
+  runs_root=outputs/runs \
+  study_dir=outputs/hyperparameter-tuning/completed-one-factor
+uv run python -m src.tune mode=analyze \
+  runs_root=outputs/hyperparameter-tuning/runs \
+  study_dir=outputs/hyperparameter-tuning/grid-analysis \
+  n_folds=1
+```
+
+`tables/trial_metrics.csv` has one pooled row per branch and cell, with accuracy, balanced
+accuracy, macro-F1, negative log-likelihood, the selection loss, total, aleatoric, and
+epistemic uncertainty, and the train/validation accuracy gap. `eval_split=val` is the
+default. Leave the test split for a recipe chosen from these tables.
 
 ## Cluster
 

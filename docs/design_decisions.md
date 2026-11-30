@@ -409,3 +409,33 @@ common pipeline; see the README for their formats. Other estimators remain open.
 3. D1 and D4: imbalance handling and its effect on probabilities.
 4. E3, G2, G3: fine-tuning, epoch budget, early stopping.
 5. I1 to I3: uncertainty method, once the base model is fixed.
+
+## J. Hyperparameter grid
+
+Decided for the validation study. The comparison stays image-only versus image plus metadata,
+with the same hyperparameters on both branches and the existing two patient folds.
+
+The grid is the full cross of five factors, 108 combinations, one member on fold 0. The
+patient split remains two folds. Fold 1 is reserved for checking the shortlist. The
+five-member ensemble is trained after one shared recipe is locked on validation macro-F1.
+
+| Factor | Levels | Why these levels |
+| --- | --- | --- |
+| Learning rate | `3e-5`, `1e-4`, `3e-4` | `3e-5` underfit the baseline recipe, `1e-4` is that recipe, `3e-4` is untested |
+| Class-weight power | `0`, `0.5`, `1` | Unweighted, square-root, and inverse frequency |
+| Label smoothing | `0`, `0.1` | Untested control for peaked probabilities |
+| Batch size | `16`, `32`, `64` | Changes gradient noise and BatchNorm, and interacts with the learning rate |
+| Weight decay | `0.01`, `0.1` | Baseline decay, and a stronger decay aimed at the train/validation gap |
+
+Held fixed at the accepted baseline: geometric augmentation, plateau schedule, ResNet18
+fine-tuning, 30 epochs, early stopping on `val_loss`. Flips, crop, mild color, and cosine
+were already run as one-factor trials.
+
+Each combination is one image-only job and one multimodal job, 216 jobs. Each job trains
+one member of fold 0. Submission order is the baseline pair, then the eight one-factor
+pairs, then the interactions. `scripts/slurm/submit_tuning_grid.sh` keeps the queuesave cap at two jobs.
+Outputs go to `outputs/hyperparameter-tuning/runs/`. Figures are drawn with
+`python -m src.tune mode=analyze` on the validation split. Negative log-likelihood is the
+comparable loss. Epistemic uncertainty is reported beside fit, because a smaller value can
+come from members that are vague in the same way or from members that share a shortcut.
+

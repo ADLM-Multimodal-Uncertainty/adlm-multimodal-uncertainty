@@ -111,6 +111,10 @@ Templates in `scripts/slurm/`:
 - `fold_ensemble_array.sbatch`: one array task per fold (`--array=0-1%1`). Each task trains all five
   ensemble members of that fold and writes `members/seed_<s>/` plus the aggregated predictions.
   Logs go to `/vol/miltank/users/$USER/outputs/slurm/`.
+- `submit_tuning_grid.sh`: runs on the login node. It submits the factorial in
+  `configs/sweep/hyperparameter_tuning.yaml`, two queuesave jobs at a time, and polls
+  `squeue` and `sacct`. It does not train on selene. `--watch` repeats the poll in the
+  login session.
 
 Paired baseline, which stays inside the two-job cap:
 
