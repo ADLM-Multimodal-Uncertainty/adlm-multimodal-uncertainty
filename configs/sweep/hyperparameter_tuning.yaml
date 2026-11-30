@@ -26,7 +26,7 @@ rationale: >
 held_fixed:
   - data/augmentation=baseline
   - train/scheduler=plateau
-  - ensemble=single
+  - ~ensemble
   - split.n_folds=2
 
 factors:

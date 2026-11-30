@@ -68,7 +68,7 @@ def test_submission_starts_at_the_baseline_then_one_factor_slices():
     assert "train.loss.label_smoothing=0" in text
     assert "train.batch_size=32" in text
     assert "train.optimizer.weight_decay=0.01" in text
-    assert "ensemble=single" in text
+    assert "~ensemble" in text
     assert "split.n_folds=2" in text
     assert "data/augmentation=baseline" in text
 
@@ -92,7 +92,8 @@ def _compose(overrides: list[str]):
 @pytest.mark.parametrize("trial", _trials(), ids=lambda trial: trial.run_group)
 def test_every_grid_command_composes(trial):
     cfg = _compose(list(trial.overrides))
-    values = dict(item.split("=", 1) for item in trial.overrides)
+    values = dict(item.split("=", 1) for item in trial.overrides if "=" in item)
+    assert "~ensemble" in trial.overrides
     assert cfg.name == trial.run_group
     assert cfg.train.optimizer.lr == pytest.approx(float(values["train.optimizer.lr"]))
     assert cfg.train.class_weight_power == pytest.approx(float(values["train.class_weight_power"]))
@@ -102,7 +103,7 @@ def test_every_grid_command_composes(trial):
     decay = float(values["train.optimizer.weight_decay"])
     assert cfg.train.optimizer.weight_decay == pytest.approx(decay)
     assert cfg.split.n_folds == 2
-    assert list(cfg.ensemble.seeds) == [0]
+    assert cfg.get("ensemble") is None
     assert cfg.data.augmentation.rotation_degrees == 15
     assert cfg.train.scheduler._target_.endswith("ReduceLROnPlateau")
     tabular = cfg.model.get("tabular_encoder")

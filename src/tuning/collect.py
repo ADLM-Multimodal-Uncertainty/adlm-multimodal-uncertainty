@@ -56,13 +56,23 @@ def _member_epochs(fold: Path, split: str) -> list[tuple[int, int]] | None:
 def _selection_stats(fold: Path, split: str) -> dict[str, float]:
     epochs = _member_epochs(fold, split)
     if not epochs:
-        return {}
+        history_path = fold / "history.csv"
+        metrics_path = fold / f"{split}_metrics.json"
+        if not history_path.is_file() or not metrics_path.is_file():
+            return {}
+        payload = json.loads(metrics_path.read_text())
+        if "best_epoch" not in payload:
+            return {}
+        epochs = [(0, int(payload["best_epoch"]))]
+        histories = [history_path]
+    else:
+        histories = [fold / "members" / f"seed_{seed}" / "history.csv" for seed, _ in epochs]
     rows = []
-    for seed, epoch in epochs:
-        history = pd.read_csv(fold / "members" / f"seed_{seed}" / "history.csv")
+    for (_, epoch), history_path in zip(epochs, histories, strict=True):
+        history = pd.read_csv(history_path)
         matched = history.loc[history["epoch"] == int(epoch)]
         if matched.empty:
-            raise ValueError(f"{fold} seed {seed} has no history row for epoch {epoch}")
+            raise ValueError(f"{history_path} has no row for epoch {epoch}")
         rows.append(matched.iloc[0])
     frame = pd.DataFrame(rows)
     return {
@@ -72,6 +82,12 @@ def _selection_stats(fold: Path, split: str) -> dict[str, float]:
         "val_accuracy_at_selection_pct": float(frame["val_accuracy"].mean() * 100.0),
         "best_epoch_mean": float(frame["epoch"].mean()),
     }
+
+
+def _uncertainty_column(frame: pd.DataFrame, name: str) -> np.ndarray:
+    if name in frame.columns:
+        return frame[name].to_numpy(dtype=np.float64)
+    return np.full(len(frame), np.nan)
 
 
 def _prediction_metrics(frames: list[pd.DataFrame]) -> tuple[dict, pd.DataFrame]:
@@ -84,9 +100,9 @@ def _prediction_metrics(frames: list[pd.DataFrame]) -> tuple[dict, pd.DataFrame]
     metrics = performance_row(
         labels,
         probabilities,
-        frame["total_uncertainty"].to_numpy(dtype=np.float64),
-        frame["aleatoric_uncertainty"].to_numpy(dtype=np.float64),
-        frame["epistemic_uncertainty"].to_numpy(dtype=np.float64),
+        _uncertainty_column(frame, "total_uncertainty"),
+        _uncertainty_column(frame, "aleatoric_uncertainty"),
+        _uncertainty_column(frame, "epistemic_uncertainty"),
     )
     metrics["n_patients"] = int(frame["patient_id"].nunique())
     per_class = class_scores(labels, probabilities.argmax(axis=1), CLASSES)
