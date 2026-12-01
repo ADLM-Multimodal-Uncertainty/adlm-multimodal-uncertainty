@@ -51,9 +51,11 @@ adlm_resolve_data() {
 adlm_stage_data() {
     STAGE_DIR=""
     cleanup_stage() {
+        local status=$?
         if [[ -n "${STAGE_DIR:-}" && -d "$STAGE_DIR" ]]; then
-            rm -rf "$STAGE_DIR"
+            rm -rf "$STAGE_DIR" || true
         fi
+        exit "$status"
     }
     trap cleanup_stage EXIT
     if [[ "${STAGE_TO_LOCAL:-1}" == "1" && -w /tmp ]]; then
@@ -64,7 +66,18 @@ adlm_stage_data() {
             tar -xf "${RESOLVED_DATA}.tar" -C "$STAGE_DIR/pad_ufes_20"
         else
             echo "staging $RESOLVED_DATA -> $STAGE_DIR/pad_ufes_20"
-            cp -a "$RESOLVED_DATA/." "$STAGE_DIR/pad_ufes_20/"
+            # -L follows links. The project tree stores metadata.csv and images as
+            # relative symlinks, and cp -a would recreate those links under /tmp,
+            # where they point at nothing. Training would then read the network copy.
+            cp -aL "$RESOLVED_DATA/." "$STAGE_DIR/pad_ufes_20/"
+        fi
+        if [[ -L "$STAGE_DIR/pad_ufes_20/metadata.csv" || -L "$STAGE_DIR/pad_ufes_20/images" ]]; then
+            echo "ERROR: staged data still contains symlinks under $STAGE_DIR/pad_ufes_20" >&2
+            return 1
+        fi
+        if [[ ! -f "$STAGE_DIR/pad_ufes_20/metadata.csv" || ! -d "$STAGE_DIR/pad_ufes_20/images" ]]; then
+            echo "ERROR: staged data is missing metadata.csv or images under $STAGE_DIR/pad_ufes_20" >&2
+            return 1
         fi
         export ADLM_LOCAL_DATA_ROOT="$STAGE_DIR/pad_ufes_20"
     fi

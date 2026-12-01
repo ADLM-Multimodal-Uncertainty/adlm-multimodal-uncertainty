@@ -9,6 +9,7 @@ import pytest
 from omegaconf import OmegaConf
 
 from src import CLASSES
+from src.data.dataset import _resolve_runtime_data_paths
 
 from .conftest import REPO
 
@@ -97,3 +98,32 @@ def test_five_fold_multirun(mode, n_folds, synthetic_root, tmp_path):
         tested.append(set(predictions["patient_id"]))
     for i, patients in enumerate(tested):
         assert all(not patients.intersection(other) for other in tested[i + 1:])
+
+
+def test_staged_data_root_is_used_and_a_broken_stage_is_an_error(tmp_path, monkeypatch):
+    canonical = tmp_path / "canonical"
+    (canonical / "images").mkdir(parents=True)
+    (canonical / "metadata.csv").write_text("img_id\n")
+    cfg = OmegaConf.create(
+        {
+            "metadata_csv": str(canonical / "metadata.csv"),
+            "image_dir": str(canonical / "images"),
+        }
+    )
+
+    monkeypatch.delenv("ADLM_LOCAL_DATA_ROOT", raising=False)
+    assert _resolve_runtime_data_paths(cfg) == (canonical / "metadata.csv", canonical / "images")
+
+    staged = tmp_path / "staged"
+    (staged / "images").mkdir(parents=True)
+    (staged / "metadata.csv").write_text("img_id\n")
+    monkeypatch.setenv("ADLM_LOCAL_DATA_ROOT", str(staged))
+    assert _resolve_runtime_data_paths(cfg) == (staged / "metadata.csv", staged / "images")
+
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "metadata.csv").symlink_to("../missing.csv")
+    (broken / "images").symlink_to("../missing-images")
+    monkeypatch.setenv("ADLM_LOCAL_DATA_ROOT", str(broken))
+    with pytest.raises(FileNotFoundError, match="ADLM_LOCAL_DATA_ROOT"):
+        _resolve_runtime_data_paths(cfg)

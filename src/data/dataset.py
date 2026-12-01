@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from src.data.splits import Split
 from src.data.transforms import AugmentationConfig, image_transform
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
+log = logging.getLogger(__name__)
 
 
 def load_metadata(path: str | Path) -> pd.DataFrame:
@@ -92,17 +94,23 @@ def _resolve_runtime_data_paths(cfg: DictConfig) -> tuple[Path, Path]:
 
     The saved Hydra config keeps the canonical `data.root`. Cluster jobs stage the
     dataset to local disk and set the environment variable for the training process only.
+    A set but unusable local root is an error: falling back to the network path is how
+    a broken stage kept training on the shared filesystem.
     """
     metadata_csv = Path(cfg.metadata_csv)
     image_dir = Path(cfg.image_dir)
     local_root = os.environ.get("ADLM_LOCAL_DATA_ROOT")
-    if local_root:
-        local_path = Path(local_root)
-        local_meta = local_path / "metadata.csv"
-        local_images = local_path / "images"
-        if local_meta.is_file() and local_images.is_dir():
-            return local_meta, local_images
-    return metadata_csv, image_dir
+    if not local_root:
+        return metadata_csv, image_dir
+    local_path = Path(local_root)
+    local_meta = local_path / "metadata.csv"
+    local_images = local_path / "images"
+    if local_meta.is_file() and local_images.is_dir():
+        log.info("reading staged data from %s", local_path)
+        return local_meta, local_images
+    raise FileNotFoundError(
+        f"ADLM_LOCAL_DATA_ROOT={local_root} has no usable metadata.csv and images/"
+    )
 
 
 def build_fold(cfg: DictConfig, split: Split, fold: int) -> FoldData:

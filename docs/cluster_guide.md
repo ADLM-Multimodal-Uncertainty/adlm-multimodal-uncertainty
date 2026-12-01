@@ -121,8 +121,9 @@ Paired baseline, which stays inside the two-job cap:
     sbatch --array=0-1%1 scripts/slurm/fold_ensemble_array.sbatch experiment=baseline_image_only
     sbatch --array=0-1%1 scripts/slurm/fold_ensemble_array.sbatch experiment=baseline_multimodal
 
-The dataset is staged to node-local `/tmp` for the job. The saved `config.yaml` still records
-the `/vol/miltank` data path. Set `STAGE_TO_LOCAL=0` to read images from the network filesystem.
+The dataset is staged to node-local `/tmp` for the job, following symlinks so `metadata.csv`
+and `images` are real files there. The saved `config.yaml` still records the `/vol/miltank`
+data path. Set `STAGE_TO_LOCAL=0` to read images from the network filesystem.
 
 Copy a finished run group back to a laptop, without checkpoint files:
 
