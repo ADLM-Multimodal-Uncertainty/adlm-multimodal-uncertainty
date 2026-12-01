@@ -104,7 +104,14 @@ apply_actions() {
                 # Overrides are space-separated Hydra pairs with no glob characters.
                 # shellcheck disable=SC2206
                 args=( $f4 )
+                # deinosuchus returned EIO on the project filesystem on 2026-12-01.
+                # Clear EXCLUDE_NODES to use every node again.
+                exclude=( )
+                if [[ -n "${EXCLUDE_NODES-deinosuchus}" ]]; then
+                    exclude=( --exclude="${EXCLUDE_NODES-deinosuchus}" )
+                fi
                 raw="$(sbatch --parsable --array="${ARRAY}" --job-name="$f2" \
+                    "${exclude[@]}" \
                     --output="${OUTPUT_ROOT}/slurm/%x-%A_%a.out" \
                     --error="${OUTPUT_ROOT}/slurm/%x-%A_%a.err" \
                     "${REPO_DIR}/scripts/slurm/fold_ensemble_array.sbatch" \
