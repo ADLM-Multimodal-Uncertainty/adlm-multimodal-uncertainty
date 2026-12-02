@@ -27,7 +27,7 @@ Apply the same settings to the image-only and multimodal setups.
 | Training loss | Class-weighted cross-entropy (`train.weighted_loss=true`, `train.class_weight_power=1.0`). Weights are `(N / (K n_k))^power`, then rescaled to mean 1. Power 0 is unweighted. |
 | Early stopping | Minimize `val_loss`, patience 8, minimum improvement 0. Keep the best checkpoint, including epoch 1. |
 | Maximum training epochs | 30 per member |
-| Learning-rate scheduling | AdamW at `1e-4`, weight decay `0.01`. `ReduceLROnPlateau` on the same monitor, factor 0.5, patience 3, minimum learning rate `1e-6`, stepped once per epoch after validation. |
+| Learning-rate scheduling | AdamW at `3e-4`, weight decay `0.1`. `ReduceLROnPlateau` on the same monitor, factor 0.5, patience 3, minimum learning rate `1e-6`, stepped once per epoch after validation. |
 | Augmentation | Training only, after the patient split: resize to 224, horizontal and vertical flips at probability 0.5, rotation of 15 degrees with reflect padding. No crop and no color jitter. |
 
 Record the resolved settings for each run, including any deviations from these defaults.

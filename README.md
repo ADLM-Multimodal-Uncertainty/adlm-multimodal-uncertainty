@@ -46,7 +46,7 @@ or `experiment=baseline_multimodal`. The image-only preset drops the metadata ML
 | Model | ImageNet ResNet18, fine-tuned (`freeze=false`), projection 512 to 128. Metadata MLP hidden size 64, concatenated into a 128-unit head. |
 | Ensemble | Five members, seeds 0–4, same split for every member. |
 | Loss | Inverse-frequency class weights (`class_weight_power=1`), rescaled to mean 1. |
-| Optimization | AdamW, learning rate `1e-4`, weight decay `0.01`. ReduceLROnPlateau on `val_loss`, factor 0.5, patience 3, minimum learning rate `1e-6`. |
+| Optimization | AdamW, learning rate `3e-4`, weight decay `0.1`. ReduceLROnPlateau on `val_loss`, factor 0.5, patience 3, minimum learning rate `1e-6`. |
 | Stopping | At most 30 epochs. Stop when `val_loss` has not improved for 8 epochs. |
 | Augmentation | Training only: resize to 224, horizontal and vertical flips at probability 0.5, rotation of ±15° with reflect padding and a center crop. Validation and test are a deterministic resize plus ImageNet normalization. |
 
@@ -184,7 +184,10 @@ once as image-only and once as image plus metadata. The factors are learning rat
 batch size (`16`, `32`, `64`), and weight decay (`0.01`, `0.1`). The patient split stays two
 folds. Fold 1 is the check for the shortlist. The search uses one ensemble member. The
 five-member ensemble is trained after the recipe is locked. Augmentation and the plateau
-scheduler stay at the accepted baseline. The definition is
+scheduler stay at the accepted baseline. The best lower-branch score among the finished
+pairs is learning rate `3e-4` and weight decay `0.1`, with the other factors unchanged,
+and that recipe is now the training baseline. The sweep file still marks learning rate
+`1e-4` and weight decay `0.01` as the reference the grid was built around. The definition is
 `configs/sweep/hyperparameter_tuning.yaml`.
 
 Each cell keeps the full fold output: resolved `config.yaml`, member `history.csv`, and
@@ -207,6 +210,10 @@ SLURM log path is printed. Delete that line from
 `/vol/miltank/users/$USER/outputs/hyperparameter-tuning/jobs.tsv` before submitting the cell
 again. Do not edit the grid while `jobs.tsv` has entries.
 
+The fold-0 search was stopped after 82 complete pairs. The 25 pairs that were never
+submitted are in `configs/sweep/remaining_hyperparameter_tuning/`, with the Hydra overrides
+needed to train them later. `hp31` was already queued and is not in that folder.
+
 Copy finished cells back without the checkpoints:
 
 ```bash
@@ -214,8 +221,9 @@ CLUSTER_OUTPUT_ROOT=/vol/miltank/projects/practical_wise2627/multimodal-uncertai
   scripts/local/sync_cluster_runs.sh $(cat outputs/hyperparameter-tuning/run_groups.txt)
 ```
 
-Draw the tuning figures from the validation predictions. The same command reads the six
-finished one-factor trials that already sit in `outputs/runs`:
+Draw the tuning figures from the validation predictions. Heatmaps hold the other factors
+at the baseline recipe and mark an untrained cell in gray. The same command reads the
+seven earlier ensemble pairs that already sit in `outputs/runs`:
 
 ```bash
 uv run python -m src.tune mode=plan

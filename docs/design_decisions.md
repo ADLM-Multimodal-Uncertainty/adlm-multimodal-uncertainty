@@ -292,9 +292,8 @@ fine-tuned independently in each run.
 - Checkpoint averaging / SWA: **Not implemented**
 
 ### G4. Optimizer and learning rate
-- AdamW, lr `1e-4`, weight decay `0.01`: **Current**
-- Other learning rate (`train.optimizer.lr=3e-4`): **Available**
-- Other weight decay (`+train.optimizer.weight_decay=...`): **Available**
+- AdamW, lr `3e-4`, weight decay `0.1`: **Current**. Chosen as the best lower-branch validation macro-F1 among the 82 finished search pairs.
+- Previous search reference, lr `1e-4`, weight decay `0.01`: **Available** (`train.optimizer.lr=1e-4`, `train.optimizer.weight_decay=0.01`)
 - Other optimizer, e.g. SGD with momentum
   (`train.optimizer._target_=torch.optim.SGD +train.optimizer.momentum=0.9`): **Available**
 - Separate learning rates for backbone and heads: **Not implemented**
@@ -434,8 +433,20 @@ were already run as one-factor trials.
 Each combination is one image-only job and one multimodal job, 216 jobs. Each job trains
 one member of fold 0. Submission order is the baseline pair, then the eight one-factor
 pairs, then the interactions. `scripts/slurm/submit_tuning_grid.sh` keeps the queuesave cap at two jobs.
-Outputs go to `outputs/hyperparameter-tuning/runs/`. Figures are drawn with
-`python -m src.tune mode=analyze` on the validation split. Negative log-likelihood is the
-comparable loss. Epistemic uncertainty is reported beside fit, because a smaller value can
-come from members that are vague in the same way or from members that share a shortcut.
+Outputs go to `outputs/hyperparameter-tuning/runs/`.
+
+Across those 82 pairs, the best score is learning rate `3e-4` and weight decay `0.1`, with class-weight power 1, label smoothing 0, and batch size 32. That recipe is now the training baseline in `configs/train/baseline.yaml`. The search table below still treats learning rate `1e-4` and weight decay `0.01` as the reference the grid was built around.
+
+The search was stopped after 82 complete pairs so those cells could be analyzed. The 25
+pairs that were never submitted are listed in
+`configs/sweep/remaining_hyperparameter_tuning/`. One further pair, `hp31`, was already
+in the queue and is not in that list.
+
+Figures are drawn with `python -m src.tune mode=analyze` on the validation split, with
+`n_folds=1` for this search. A recipe's score is the lower branch's validation macro-F1.
+It replaces the baseline cell only when both branches gain more than 2 points. Heatmaps
+hold the factors that are not on the axes at the baseline recipe, and a gray cell was not
+trained. Negative log-likelihood is the comparable loss. These one-model runs have no
+epistemic uncertainty. That comparison waits for the five-member ensemble of the locked
+recipe.
 

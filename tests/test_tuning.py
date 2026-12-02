@@ -14,8 +14,11 @@ from src import CLASSES
 from src.tuning.analyze import analyze_study
 from src.tuning.collect import collect_runs
 from src.tuning.effects import factor_effect_lines, is_full_factorial
+from src.tuning.figures import Metric, plot_interaction_heatmaps
 from src.tuning.grid import expand_grid, load_sweep, submission_order, write_plan
+from src.tuning.remaining import remaining_pairs
 from src.tuning.schema import augmentation_name, scheduler_name
+from src.tuning.selection import apply_selection
 from src.tuning.submit import classify_job, parse_jobs, poll
 from tests.conftest import REPO
 
@@ -345,9 +348,9 @@ def test_factorial_marginal_mean_averages_the_other_factor():
     assert is_full_factorial(frame, ["lr", "class_weight_power"])
     lines, factorial = factor_effect_lines(frame, ["macro_f1_pct"])
     assert factorial
-    means = lines.loc[
-        (lines["factor"] == "lr") & (lines["branch"] == "image_only")
-    ].set_index("level")["value"]
+    means = lines.loc[(lines["factor"] == "lr") & (lines["branch"] == "image_only")].set_index(
+        "level"
+    )["value"]
     assert means["1e-4"] == pytest.approx(102.5)
     assert means["3e-4"] == pytest.approx(112.5)
 
@@ -382,6 +385,102 @@ def test_analyze_writes_the_one_factor_figures_and_skips_empty_interactions(tmp_
         "delta",
     ].iloc[0]
     assert change == pytest.approx(-100.0)
+
+
+def _recipe(**overrides):
+    row = {
+        "label": "baseline",
+        "lr": 1e-4,
+        "class_weight_power": 1.0,
+        "label_smoothing": 0.0,
+        "weight_decay": 0.01,
+        "batch_size": 32,
+        "scheduler": "plateau",
+        "augmentation": "baseline",
+        "macro_f1_image_pct": 60.0,
+        "macro_f1_multimodal_pct": 62.0,
+        "nll_image_nats": 1.0,
+        "nll_multimodal_nats": 0.9,
+        "accuracy_image_pct": 70.0,
+        "accuracy_multimodal_pct": 71.0,
+    }
+    row.update(overrides)
+    row["score_pct"] = min(row["macro_f1_image_pct"], row["macro_f1_multimodal_pct"])
+    row["mean_nll_nats"] = (row["nll_image_nats"] + row["nll_multimodal_nats"]) / 2.0
+    return row
+
+
+def test_selection_requires_both_branches_and_can_keep_smoother_nll():
+    scores = pd.DataFrame(
+        [
+            _recipe(),
+            _recipe(
+                label="one branch only",
+                lr=3e-4,
+                macro_f1_image_pct=70.0,
+                macro_f1_multimodal_pct=63.0,
+            ),
+            _recipe(
+                label="both branches",
+                class_weight_power=0.5,
+                macro_f1_image_pct=63.0,
+                macro_f1_multimodal_pct=65.0,
+                nll_image_nats=0.8,
+                nll_multimodal_nats=0.7,
+            ),
+            _recipe(
+                label="smooth=0.1",
+                label_smoothing=0.1,
+                weight_decay=0.1,
+                macro_f1_image_pct=62.5,
+                macro_f1_multimodal_pct=64.5,
+                nll_image_nats=0.5,
+                nll_multimodal_nats=0.4,
+            ),
+        ]
+    )
+    chosen = apply_selection(scores)
+    assert not bool(chosen.loc[chosen["label"] == "one branch only", "passes_margin"].iloc[0])
+    assert chosen.loc[chosen["selected"], "label"].iloc[0] == "smooth=0.1"
+    assert set(chosen.loc[chosen["shortlist"], "label"]) >= {
+        "baseline",
+        "both branches",
+        "smooth=0.1",
+    }
+
+
+def test_remaining_pairs_drop_a_trial_when_either_branch_was_submitted():
+    trials = expand_grid(SWEEP)
+    baseline = "hp62_lr1e-4_p1_s0_b32_wd0.01_image_only"
+    pairs = remaining_pairs(trials, {baseline})
+    assert len(pairs) == 107
+    assert all(image.trial_id != "hp62_lr1e-4_p1_s0_b32_wd0.01" for image, _ in pairs)
+
+
+def test_heatmap_is_written_when_the_cross_is_incomplete(tmp_path):
+    rows = []
+    for branch in ("image_only", "multimodal"):
+        for lr, power in ((1e-4, 1.0), (3e-4, 1.0), (1e-4, 0.5)):
+            rows.append(
+                {
+                    "branch": branch,
+                    "label": f"{lr}-{power}",
+                    "lr": lr,
+                    "class_weight_power": power,
+                    "label_smoothing": 0.0,
+                    "weight_decay": 0.01,
+                    "batch_size": 32,
+                    "scheduler": "plateau",
+                    "augmentation": "baseline",
+                    "macro_f1_pct": 60.0,
+                }
+            )
+    paths = plot_interaction_heatmaps(
+        pd.DataFrame(rows), Metric("macro_f1_pct", "Macro-F1 (%)"), tmp_path
+    )
+    assert len(paths) == 1
+    assert paths[0].name == "heatmap_macro_f1_pct_lr_by_class_weight_power.png"
+    assert paths[0].read_bytes().startswith(PNG_MAGIC)
 
 
 def test_finished_baseline_matches_the_validation_report():

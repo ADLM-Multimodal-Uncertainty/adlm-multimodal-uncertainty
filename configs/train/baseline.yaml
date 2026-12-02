@@ -13,8 +13,8 @@ track_train_metrics: true
 
 optimizer:
   _target_: torch.optim.AdamW
-  lr: 1.0e-4
-  weight_decay: 0.01
+  lr: 3.0e-4
+  weight_decay: 0.1
 
 loss:
   _target_: torch.nn.CrossEntropyLoss

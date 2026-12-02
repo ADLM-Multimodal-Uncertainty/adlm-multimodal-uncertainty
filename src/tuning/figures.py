@@ -1,8 +1,8 @@
 """Figures for one tuning table.
 
 Factor lines show how each setting moves a metric on each branch. Interaction
-heatmaps are written only for a complete factorial. A lower epistemic
-uncertainty is not treated as a better model; the fit figures sit beside it.
+heatmaps hold the other factors at the baseline recipe and leave an untrained
+cell gray. A lower epistemic uncertainty is not treated as a better model.
 """
 
 from __future__ import annotations
@@ -13,11 +13,13 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib import colormaps
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from src import CLASSES
-from src.tuning.effects import canonical_level, is_full_factorial, varying_factors
+from src.tuning.effects import _at_baseline, canonical_level, varying_factors
 from src.tuning.schema import (
     BRANCH_LABELS,
     BRANCH_ORDER,
@@ -103,7 +105,12 @@ def plot_factor_effects(
     path: Path,
     title: str,
 ) -> Path | None:
-    if lines.empty:
+    metrics = tuple(
+        metric
+        for metric in metrics
+        if lines.loc[lines["metric"] == metric.column, "value"].map(np.isfinite).any()
+    )
+    if lines.empty or not metrics:
         return None
     factors = list(dict.fromkeys(lines["factor"]))
     kind = str(lines["kind"].iloc[0])
@@ -124,9 +131,7 @@ def plot_factor_effects(
                             continue
                         xs.append(positions[level])
                         ys.append(point[metric.column])
-                    ax.scatter(
-                        xs, ys, s=16, alpha=0.28, color=BRANCH_COLOR[branch], linewidths=0
-                    )
+                    ax.scatter(xs, ys, s=16, alpha=0.28, color=BRANCH_COLOR[branch], linewidths=0)
             for branch in BRANCH_ORDER:
                 branch_rows = subset.loc[subset["branch"] == branch]
                 if branch_rows.empty:
@@ -157,8 +162,8 @@ def plot_factor_effects(
                 ax.set_title(FACTOR_LABELS[factor])
             if column == 0:
                 ax.set_ylabel(metric.title)
-            if metric.note:
-                ax.set_xlabel(metric.note, fontsize=6.5)
+            if metric.note and factor == "label_smoothing":
+                ax.set_xlabel(metric.note, fontsize=7)
             ax.grid(alpha=0.3)
     handles, labels = axes[0][0].get_legend_handles_labels()
     if handles:
@@ -175,7 +180,12 @@ def plot_factor_effects(
 def plot_deltas(
     deltas: pd.DataFrame, metrics: tuple[Metric, ...], path: Path, title: str
 ) -> Path | None:
-    if deltas.empty:
+    metrics = tuple(
+        metric
+        for metric in metrics
+        if deltas.loc[deltas["metric"] == metric.column, "delta"].map(np.isfinite).any()
+    )
+    if deltas.empty or not metrics:
         return None
     labels = ordered_labels(deltas)
     if len(labels) > 12:
@@ -212,7 +222,10 @@ def plot_deltas(
 
 def plot_uncertainty_breakdown(pooled: pd.DataFrame, path: Path) -> Path | None:
     labels = ordered_labels(pooled)
-    if len(labels) > 16:
+    finite = pooled["mean_aleatoric_uncertainty_nats"].map(np.isfinite) | pooled[
+        "mean_epistemic_uncertainty_nats"
+    ].map(np.isfinite)
+    if len(labels) > 16 or not finite.any():
         return None
     fig = Figure(figsize=(11.5, max(3.8, 0.38 * len(labels) + 1.6)), layout="constrained")
     axes = fig.subplots(1, 2, sharex=True)
@@ -253,14 +266,28 @@ def plot_tradeoffs(pooled: pd.DataFrame, path: Path) -> Path:
     labels = ordered_labels(pooled)
     identify = len(labels) <= 12
     fig = Figure(figsize=(11.2, 5.2), layout="constrained")
+    has_epistemic = pooled["mean_epistemic_uncertainty_nats"].map(np.isfinite).any()
     panels = (
         (
-            "macro_f1_pct",
-            "mean_epistemic_uncertainty_nats",
-            "Macro-F1 (%)",
-            "Epistemic uncertainty (nats)",
-        ),
-        ("accuracy_pct", "nll_nats", "Accuracy (%)", "NLL (nats)"),
+            (
+                "macro_f1_pct",
+                "mean_epistemic_uncertainty_nats",
+                "Macro-F1 (%)",
+                "Epistemic uncertainty (nats)",
+            ),
+            ("accuracy_pct", "nll_nats", "Accuracy (%)", "NLL (nats)"),
+        )
+        if has_epistemic
+        else (
+            ("macro_f1_pct", "nll_nats", "Macro-F1 (%)", "NLL (nats)"),
+            ("accuracy_pct", "nll_nats", "Accuracy (%)", "NLL (nats)"),
+        )
+    )
+    caption = (
+        "Circles are image-only and squares are image + metadata."
+        if has_epistemic
+        else "Circles are image-only and squares are image + metadata. "
+        "These runs are one model, so epistemic uncertainty is not available."
     )
     axes = fig.subplots(1, 2)
     colors = {label: f"C{index % 10}" for index, label in enumerate(labels)}
@@ -268,9 +295,7 @@ def plot_tradeoffs(pooled: pd.DataFrame, path: Path) -> Path:
         for branch in BRANCH_ORDER:
             subset = pooled.loc[pooled["branch"] == branch]
             point_colors = (
-                [colors[label] for label in subset["label"]]
-                if identify
-                else BRANCH_COLOR[branch]
+                [colors[label] for label in subset["label"]] if identify else BRANCH_COLOR[branch]
             )
             ax.scatter(
                 subset[x_column],
@@ -293,7 +318,7 @@ def plot_tradeoffs(pooled: pd.DataFrame, path: Path) -> Path:
         )
     else:
         axes[0].legend(fontsize=8)
-    fig.suptitle("Circles are image-only and squares are image + metadata.")
+    fig.suptitle(caption)
     return _save(fig, path)
 
 
@@ -302,6 +327,18 @@ def plot_modality_shift(shift: pd.DataFrame, path: Path) -> Path | None:
         return None
     labels = ordered_labels(shift)
     fig = Figure(figsize=(11.0, 5.0), layout="constrained")
+    has_epistemic = shift["deu_nats"].map(np.isfinite).any()
+    y_column = "deu_nats" if has_epistemic else "nll_reduction_nats"
+    y_label = (
+        "Image-only EU − metadata EU (nats)"
+        if has_epistemic
+        else "Image-only NLL − metadata NLL (nats)"
+    )
+    title = (
+        "Upper right: metadata raises the score and lowers epistemic uncertainty."
+        if has_epistemic
+        else "Right of zero: metadata has the higher score. Above zero: metadata has the lower NLL."
+    )
     panels = (
         ("delta_macro_f1_pp", "Metadata − image-only macro-F1 (pp)"),
         ("delta_balanced_accuracy_pp", "Metadata − image-only balanced accuracy (pp)"),
@@ -313,10 +350,10 @@ def plot_modality_shift(shift: pd.DataFrame, path: Path) -> Path | None:
         ax.axvline(0, color="black", linewidth=1)
         ax.axhline(0, color="black", linewidth=1)
         point_colors = [colors[label] for label in shift["label"]] if identify else "C0"
-        ax.scatter(shift[column], shift["deu_nats"], s=40, c=point_colors)
+        ax.scatter(shift[column], shift[y_column], s=40, c=point_colors)
         ax.set_xlabel(xlabel)
         ax.grid(alpha=0.3)
-    axes[0].set_ylabel("Image-only EU − metadata EU (nats)")
+    axes[0].set_ylabel(y_label)
     if identify:
         fig.legend(
             _recipe_handles(labels, colors),
@@ -326,7 +363,7 @@ def plot_modality_shift(shift: pd.DataFrame, path: Path) -> Path | None:
             frameon=False,
             fontsize=8,
         )
-    fig.suptitle("Upper right: metadata raises the score and lowers epistemic uncertainty.")
+    fig.suptitle(title)
     return _save(fig, path)
 
 
@@ -495,32 +532,55 @@ def plot_per_class_change(per_class: pd.DataFrame, path: Path) -> Path | None:
     return _save(fig, path)
 
 
-def plot_interactions(pooled: pd.DataFrame, metric: Metric, path: Path) -> Path | None:
+def plot_interaction_heatmaps(pooled: pd.DataFrame, metric: Metric, directory: Path) -> list[Path]:
+    """One heatmap per factor pair, with every other factor held at baseline.
+
+    A gray cell is a combination that was not trained. The two branches share
+    one color scale and are not averaged together.
+    """
+    if not pooled[metric.column].map(np.isfinite).any():
+        return []
     factors = varying_factors(pooled)
-    if not is_full_factorial(pooled, factors):
-        return None
-    pairs = list(combinations(factors, 2))
-    fig = Figure(figsize=(8.8, 3.5 * len(pairs)), layout="constrained")
-    axes = fig.subplots(len(pairs), 2, squeeze=False)
-    for row, (x_factor, y_factor) in enumerate(pairs):
-        for column, branch in enumerate(BRANCH_ORDER):
-            ax = axes[row][column]
-            subset = pooled.loc[pooled["branch"] == branch]
-            x_levels = sorted(
-                {canonical_level(x_factor, value) for value in subset[x_factor]},
-                key=lambda value: level_sort_key(x_factor, value),
-            )
-            y_levels = sorted(
-                {canonical_level(y_factor, value) for value in subset[y_factor]},
-                key=lambda value: level_sort_key(y_factor, value),
-            )
+    written = []
+    lower_is_better = "nll" in metric.column or "loss" in metric.column
+    for x_factor, y_factor in combinations(factors, 2):
+        others = [factor for factor in factors if factor not in {x_factor, y_factor}]
+        held = _at_baseline(pooled, others)
+        x_levels = sorted(
+            {canonical_level(x_factor, value) for value in pooled[x_factor]},
+            key=lambda value: level_sort_key(x_factor, value),
+        )
+        y_levels = sorted(
+            {canonical_level(y_factor, value) for value in pooled[y_factor]},
+            key=lambda value: level_sort_key(y_factor, value),
+        )
+        matrices = []
+        for branch in BRANCH_ORDER:
+            subset = held.loc[held["branch"] == branch]
             matrix = np.full((len(y_levels), len(x_levels)), np.nan)
             for y_index, y_value in enumerate(y_levels):
                 for x_index, x_value in enumerate(x_levels):
                     cell = subset.loc[_cell_mask(subset, x_factor, x_value, y_factor, y_value)]
-                    if not cell.empty:
-                        matrix[y_index, x_index] = float(cell[metric.column].mean())
-            heatmap = ax.imshow(matrix, aspect="auto", cmap="viridis")
+                    finite = cell[metric.column].map(np.isfinite)
+                    if finite.any():
+                        matrix[y_index, x_index] = float(cell.loc[finite, metric.column].mean())
+            matrices.append(matrix)
+        finite = np.concatenate([matrix[np.isfinite(matrix)] for matrix in matrices])
+        if len(finite) == 0:
+            continue
+        vmin = float(finite.min())
+        vmax = float(finite.max())
+        if vmin == vmax:
+            vmin -= 1.0
+            vmax += 1.0
+        cmap = colormaps["viridis"].with_extremes(bad="#d9d9d9")
+        fig = Figure(figsize=(9.2, 4.4), layout="constrained")
+        axes = fig.subplots(1, 2)
+        image = None
+        for ax, branch, matrix in zip(axes, BRANCH_ORDER, matrices, strict=True):
+            image = ax.imshow(
+                np.ma.masked_invalid(matrix), vmin=vmin, vmax=vmax, cmap=cmap, aspect="auto"
+            )
             ax.set_xticks(
                 range(len(x_levels)),
                 [format_level(x_factor, value) for value in x_levels],
@@ -528,28 +588,106 @@ def plot_interactions(pooled: pd.DataFrame, metric: Metric, path: Path) -> Path 
                 ha="right",
             )
             ax.set_yticks(
-                range(len(y_levels)),
-                [format_level(y_factor, value) for value in y_levels],
+                range(len(y_levels)), [format_level(y_factor, value) for value in y_levels]
             )
             ax.set_xlabel(FACTOR_LABELS[x_factor])
             ax.set_ylabel(FACTOR_LABELS[y_factor])
-            if row == 0:
-                ax.set_title(BRANCH_LABELS[branch])
+            ax.set_title(BRANCH_LABELS[branch])
             for y_index in range(len(y_levels)):
                 for x_index in range(len(x_levels)):
                     value = matrix[y_index, x_index]
-                    if np.isfinite(value):
-                        ax.text(
-                            x_index,
-                            y_index,
-                            f"{value:.2f}",
-                            ha="center",
-                            va="center",
-                            fontsize=7,
-                        )
-            fig.colorbar(heatmap, ax=ax, fraction=0.046, pad=0.04)
+                    if not np.isfinite(value):
+                        continue
+                    position = (value - vmin) / (vmax - vmin)
+                    ax.text(
+                        x_index,
+                        y_index,
+                        f"{value:.1f}" if abs(value) >= 10 else f"{value:.2f}",
+                        ha="center",
+                        va="center",
+                        color="white" if position < 0.45 else "black",
+                        fontsize=8,
+                    )
+        direction = "lower is better" if lower_is_better else "higher is better"
+        fig.colorbar(image, ax=axes, label=f"{metric.title}, {direction}", shrink=0.85)
+        missing = any(not np.isfinite(matrix).all() for matrix in matrices)
+        title = (
+            f"{metric.title}. Other factors stay at the baseline recipe. {direction.capitalize()}."
+        )
+        if missing:
+            fig.legend(
+                [Patch(facecolor="#d9d9d9", edgecolor="none", label="Not trained")],
+                ["Not trained"],
+                loc="outside lower center",
+                frameon=False,
+            )
+            title += " Gray cells were not trained."
+        fig.suptitle(title)
+        filename = f"heatmap_{metric.column}_{x_factor}_by_{y_factor}.png"
+        written.append(_save(fig, directory / filename))
+    return written
+
+
+def plot_selection(scores: pd.DataFrame, path: Path) -> Path | None:
+    """Both branches of the leading recipes, with the two-point lines drawn."""
+    if scores.empty or "selected" not in scores:
+        return None
+    show = scores.head(12)
+    extra = scores.loc[scores["selected"] | (scores["label"] == "baseline")]
+    show = pd.concat([show, extra]).drop_duplicates(subset=["label"])
+    show = show.sort_values("score_pct", ascending=True)
+    baseline = scores.loc[scores["label"] == "baseline"].iloc[0]
+    fig = Figure(figsize=(10.5, max(4.2, 0.42 * len(show) + 1.8)), layout="constrained")
+    ax = fig.subplots()
+    positions = np.arange(len(show))
+    ax.scatter(
+        show["macro_f1_image_pct"],
+        positions,
+        marker="o",
+        s=36,
+        color=BRANCH_COLOR["image_only"],
+        label=BRANCH_LABELS["image_only"],
+        zorder=3,
+    )
+    ax.scatter(
+        show["macro_f1_multimodal_pct"],
+        positions,
+        marker="s",
+        s=36,
+        color=BRANCH_COLOR["multimodal"],
+        label=BRANCH_LABELS["multimodal"],
+        zorder=3,
+    )
+    image_line = float(baseline["macro_f1_image_pct"]) + 2.0
+    multimodal_line = float(baseline["macro_f1_multimodal_pct"]) + 2.0
+    ax.axvline(
+        image_line,
+        color=BRANCH_COLOR["image_only"],
+        linestyle="--",
+        linewidth=1,
+        label="Image-only baseline + 2 points",
+    )
+    ax.axvline(
+        multimodal_line,
+        color=BRANCH_COLOR["multimodal"],
+        linestyle="--",
+        linewidth=1,
+        label="Image + metadata baseline + 2 points",
+    )
+    labels = [
+        f"{row.label}{' *' if bool(row.selected) else ''}" for row in show.itertuples(index=False)
+    ]
+    ax.set_yticks(positions, labels)
+    ax.set_xlabel("Validation macro-F1 (%)")
+    ax.grid(axis="x", alpha=0.3)
+    handles, legend_labels = ax.get_legend_handles_labels()
+    fig.legend(
+        handles, legend_labels, loc="outside lower center", ncol=2, fontsize=8, frameon=False
+    )
+    selected = scores.loc[scores["selected"]].iloc[0]
     fig.suptitle(
-        f"{metric.title}\nEach cell averages the factor that is not on the axes. "
-        "Read the two branches separately."
+        "Each marker must pass its own dashed line. "
+        f"* is the selected recipe ({selected['label']}): "
+        "both markers pass, and its lower marker is the furthest right."
     )
     return _save(fig, path)

@@ -21,14 +21,16 @@ from src.tuning.figures import (
     plot_deltas,
     plot_factor_effects,
     plot_fit_gap,
-    plot_interactions,
+    plot_interaction_heatmaps,
     plot_modality_shift,
     plot_per_class_change,
     plot_per_class_f1,
+    plot_selection,
     plot_tradeoffs,
     plot_uncertainty_breakdown,
 )
-from src.tuning.schema import BRANCH_LABELS, BRANCH_ORDER
+from src.tuning.schema import BASELINE_LEVELS, BRANCH_LABELS, BRANCH_ORDER, same_level
+from src.tuning.selection import apply_selection, recipe_scores
 
 SUMMARY_METRICS = (
     ("macro_f1_pct", "macro-F1", "{:.2f}%"),
@@ -51,12 +53,32 @@ def _clear(directory: Path) -> None:
             path.unlink()
 
 
+def _labels(frame: pd.DataFrame) -> list[str]:
+    if "label" not in frame.columns:
+        return []
+    return list(dict.fromkeys(frame["label"].tolist()))
+
+
+def _one_change(frame: pd.DataFrame) -> pd.DataFrame:
+    """Baseline recipe and the recipes that change exactly one factor."""
+
+    def distance(row: pd.Series) -> int:
+        return sum(
+            not same_level(factor, row[factor], BASELINE_LEVELS[factor])
+            for factor in BASELINE_LEVELS
+            if factor in row.index
+        )
+
+    return frame.loc[frame.apply(distance, axis=1) <= 1]
+
+
 def _summary(
     pooled: pd.DataFrame,
     deltas: pd.DataFrame,
     shift: pd.DataFrame,
     factorial: bool,
     factors: list[str],
+    selection: pd.DataFrame,
 ) -> str:
     images = ", ".join(str(int(value)) for value in sorted(pooled["n_images"].unique()))
     lines = [
@@ -66,8 +88,8 @@ def _summary(
             "The runs fill a factorial grid. Lines average the other factors, and "
             "interaction heatmaps keep each branch separate."
             if factorial
-            else "The runs are not a full factorial. Lines keep every other changing "
-            "factor at the accepted baseline, so each point is one change."
+            else "The runs are not a full factorial. Lines and heatmaps hold every other "
+            "factor at the baseline."
         ),
         "Changing factors: " + (", ".join(factors) if factors else "none") + ".",
         "Negative log-likelihood is the loss that stays comparable across label smoothing.",
@@ -75,21 +97,30 @@ def _summary(
         "to mean 1. Label smoothing changes the targets.",
         "A smaller epistemic uncertainty is not by itself a better fit. Read it beside "
         "NLL and the train/validation gap.",
+        (
+            "These runs are one model, so epistemic uncertainty is not available."
+            if not pooled["mean_epistemic_uncertainty_nats"].notna().any()
+            else "Epistemic uncertainty is available because these runs are ensembles."
+        ),
+        "The selected recipe is the lower of the two branches. It replaces the baseline "
+        "only when both branches gain more than 2 macro-F1 points. Label smoothing 0.1 "
+        "replaces that winner when it is within 2 points and has a lower mean validation NLL.",
         "",
     ]
-    for branch in BRANCH_ORDER:
-        subset = pooled.loc[pooled["branch"] == branch]
-        if subset.empty:
-            continue
-        best = subset.loc[subset["macro_f1_pct"].idxmax()]
-        lines.append(
-            f"{BRANCH_LABELS[branch]} highest macro-F1: {best['label']} "
-            f"({best['macro_f1_pct']:.2f}%, accuracy {best['accuracy_pct']:.2f}%, "
-            f"balanced accuracy {best['balanced_accuracy_pct']:.2f}%, "
-            f"NLL {best['nll_nats']:.3f}, EU {best['mean_epistemic_uncertainty_nats']:.3f})."
-        )
+    chosen = selection.loc[selection["selected"]].iloc[0]
+    lines.append(
+        f"Selected recipe: {chosen['label']} "
+        f"(image-only macro-F1 {chosen['macro_f1_image_pct']:.2f}%, "
+        f"image + metadata {chosen['macro_f1_multimodal_pct']:.2f}%, "
+        f"lower branch {chosen['score_pct']:.2f}%, "
+        f"mean NLL {chosen['mean_nll_nats']:.3f})."
+    )
+    passed = int(selection["passes_margin"].sum())
+    lines.append(f"Recipes above the 2-point margin on both branches: {passed}.")
+    shortlist = selection.loc[selection["shortlist"], "label"].tolist()
+    lines.append("Ensemble shortlist: " + " | ".join(shortlist) + ".")
     if not deltas.empty:
-        lines.extend(["", "Change from the baseline recipe (candidate minus baseline):"])
+        lines.extend(["", "One-factor change from the baseline recipe (candidate minus baseline):"])
         labels = list(dict.fromkeys(deltas["label"]))
         for label in labels:
             for branch in BRANCH_ORDER:
@@ -104,20 +135,14 @@ def _summary(
                     parts.append(f"{name} {template.format(float(match.iloc[0]))}")
                 lines.append(f"- {BRANCH_LABELS[branch]}, {label}: " + ", ".join(parts))
     if not shift.empty:
+        higher_f1 = int((shift["delta_macro_f1_pp"] > 0).sum())
         lines.extend(
             [
                 "",
-                "Metadata minus image-only. EU reduction is image-only minus metadata.",
+                f"Metadata macro-F1 is higher for {higher_f1} of {len(shift)} paired recipes. "
+                "The paired values are in tables/modality_shift.csv.",
             ]
         )
-        for _, row in shift.iterrows():
-            lines.append(
-                f"- {row['label']}: macro-F1 {row['delta_macro_f1_pp']:+.2f} pp, "
-                f"balanced accuracy {row['delta_balanced_accuracy_pp']:+.2f} pp, "
-                f"accuracy {row['delta_accuracy_pp']:+.2f} pp, "
-                f"EU reduction {row['deu_nats']:+.3f} nats, "
-                f"NLL reduction {row['nll_reduction_nats']:+.3f} nats."
-            )
     lines.append("")
     return "\n".join(lines)
 
@@ -141,7 +166,15 @@ def analyze_study(runs_root: Path, study_dir: Path, eval_split: str, n_folds: in
     deltas.to_csv(tables / "delta_from_baseline.csv", index=False)
     shift = modality_shift(pooled)
     shift.to_csv(tables / "modality_shift.csv", index=False)
+    selection = apply_selection(recipe_scores(pooled))
+    selection.to_csv(tables / "selection.csv", index=False)
     factors = varying_factors(pooled)
+    focus_labels = set(_one_change(pooled)["label"])
+    class_labels = focus_labels | set(selection.loc[selection["shortlist"], "label"])
+    focus_deltas = deltas.loc[deltas["label"].isin(focus_labels)]
+    focus_class = per_class.loc[per_class["label"].isin(class_labels)]
+    shown_deltas = focus_deltas if len(_labels(deltas)) > 12 else deltas
+    shown_class = focus_class if len(_labels(per_class)) > 20 else per_class
     plot_factor_effects(
         pooled,
         effects.loc[effects["metric"].isin([metric.column for metric in CLASSIFICATION_METRICS])],
@@ -157,25 +190,34 @@ def analyze_study(runs_root: Path, study_dir: Path, eval_split: str, n_folds: in
         "Loss and uncertainty",
     )
     plot_deltas(
-        deltas.loc[deltas["metric"].isin([metric.column for metric in CLASSIFICATION_METRICS])],
+        shown_deltas.loc[
+            shown_deltas["metric"].isin([metric.column for metric in CLASSIFICATION_METRICS])
+        ],
         CLASSIFICATION_METRICS,
         figures / "delta_classification.png",
-        "What each change did to classification, relative to the baseline recipe",
+        "One-factor changes in classification, relative to the baseline recipe",
     )
     plot_deltas(
-        deltas.loc[deltas["metric"].isin([metric.column for metric in UNCERTAINTY_METRICS])],
+        shown_deltas.loc[
+            shown_deltas["metric"].isin([metric.column for metric in UNCERTAINTY_METRICS])
+        ],
         UNCERTAINTY_METRICS,
         figures / "delta_uncertainty.png",
-        "What each change did to loss and uncertainty, relative to the baseline recipe",
+        "One-factor changes in loss and uncertainty, relative to the baseline recipe",
     )
-    plot_uncertainty_breakdown(pooled, figures / "uncertainty_breakdown.png")
+    plot_uncertainty_breakdown(
+        pooled if shown_class is per_class else _one_change(pooled),
+        figures / "uncertainty_breakdown.png",
+    )
     plot_tradeoffs(pooled, figures / "tradeoffs.png")
     plot_modality_shift(shift, figures / "modality_shift.png")
     plot_fit_gap(pooled, figures / "fit_gap.png")
-    plot_per_class_f1(per_class, figures / "per_class_f1.png")
-    plot_per_class_change(per_class, figures / "per_class_f1_change.png")
+    plot_per_class_f1(shown_class, figures / "per_class_f1.png")
+    plot_per_class_change(shown_class, figures / "per_class_f1_change.png")
+    plot_selection(selection, figures / "selection_macro_f1.png")
     for metric in INTERACTION_METRICS:
-        plot_interactions(pooled, metric, figures / f"interaction_{metric.column}.png")
-    text = _summary(pooled, deltas, shift, factorial, factors)
+        plot_interaction_heatmaps(pooled, metric, figures)
+    prose_deltas = focus_deltas if len(_labels(deltas)) > 12 else deltas
+    text = _summary(pooled, prose_deltas, shift, factorial, factors, selection)
     (study_dir / "summary.txt").write_text(text)
     return study_dir
