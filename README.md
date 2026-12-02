@@ -176,6 +176,46 @@ weighted training objective and is the early-stopping signal. Class weights are 
 mean 1, so that objective stays on a similar scale across class-weight power. Label smoothing
 changes the targets, so rank those runs by negative log-likelihood.
 
+## Class imbalance strategies
+
+Four ways to handle the 16:1 imbalance, each trained as image-only and image + metadata with
+everything else at the baseline recipe. Focal loss and the sampler switch the class weights
+off, so each preset uses exactly one strategy.
+
+| Strategy | Presets | What changes |
+| --- | --- | --- |
+| Class-weighted cross-entropy (baseline) | `baseline_image_only`, `baseline_multimodal` | nothing |
+| Unweighted cross-entropy | baseline presets with `train.class_weight_power=0` | no class weights |
+| Focal loss, gamma 2 | `focal_image_only`, `focal_multimodal` | `src.losses.FocalLoss`, no class weights |
+| Class-balanced sampler | `sampler_image_only`, `sampler_multimodal` | `train.balanced_sampler=true`, no class weights |
+
+`FocalLoss` reduces to cross-entropy at `gamma=0` and combines with class weights if
+`class_weight_power` is set above 0. The sampler draws as many images per epoch as the
+training partition holds, with replacement, each with probability proportional to 1 / its
+class count, from a generator seeded with the member seed. Validation and test are never
+resampled. Early stopping still uses `val_loss`, which is the focal loss for the focal
+presets; rank across strategies with `val_nll`.
+
+```bash
+sbatch scripts/slurm/fold_ensemble_array.sbatch experiment=baseline_image_only \
+  train.class_weight_power=0 name=unweighted_image_only
+sbatch scripts/slurm/fold_ensemble_array.sbatch experiment=baseline_multimodal \
+  train.class_weight_power=0 name=unweighted_multimodal
+sbatch scripts/slurm/fold_ensemble_array.sbatch experiment=focal_image_only
+sbatch scripts/slurm/fold_ensemble_array.sbatch experiment=focal_multimodal
+sbatch scripts/slurm/fold_ensemble_array.sbatch experiment=sampler_image_only
+sbatch scripts/slurm/fold_ensemble_array.sbatch experiment=sampler_multimodal
+```
+
+Compare each strategy with the baseline:
+
+```bash
+uv run python -m src.analyze experiment_id=focal_vs_baseline eval_split=val \
+  baseline_image=baseline_image_only baseline_multimodal=baseline_multimodal \
+  candidate_image=focal_image_only candidate_multimodal=focal_multimodal \
+  candidate_label="Focal loss"
+```
+
 ## Hyperparameter grid
 
 The grid is a full factorial of 108 combinations. Each cell is one model on fold 0, trained

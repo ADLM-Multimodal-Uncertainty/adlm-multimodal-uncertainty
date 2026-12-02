@@ -23,7 +23,7 @@ from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.optim.lr_scheduler import ReduceLROnPlateau
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from src import CLASSES, sweep_tag
 from src.data.dataset import build_fold
@@ -69,6 +69,22 @@ def class_weights(labels: np.ndarray, device: torch.device, power: float) -> tor
     weights = (len(labels) / (len(CLASSES) * counts)) ** power
     weights /= weights.mean()
     return torch.tensor(weights, dtype=torch.float32, device=device)
+
+
+def balanced_sampler(labels: np.ndarray, seed: int) -> WeightedRandomSampler:
+    """Draw len(labels) training images per epoch with replacement, each with probability
+    proportional to 1 / count of its class, so every class is drawn equally often in
+    expectation. The generator is seeded with the member seed."""
+    counts = np.bincount(labels, minlength=len(CLASSES))
+    if (counts == 0).any():
+        missing = [CLASSES[i] for i, count in enumerate(counts) if count == 0]
+        raise ValueError(
+            "balanced_sampler needs every class in the training partition; "
+            "missing " + ", ".join(missing)
+        )
+    weights = torch.as_tensor(1.0 / counts[labels], dtype=torch.double)
+    generator = torch.Generator().manual_seed(int(seed))
+    return WeightedRandomSampler(weights, len(labels), replacement=True, generator=generator)
 
 
 def monitor_direction(name: str) -> str:
@@ -172,10 +188,15 @@ def train_run(cfg: DictConfig) -> None:
     fine_tune = not bool(cfg.model.image_encoder.freeze)
     if fine_tune and len(data.train) == 1:
         raise ValueError("fine-tuning BatchNorm needs more than one training image")
+    sampler = (
+        balanced_sampler(data.train.labels, cfg.seed)
+        if cfg.train.get("balanced_sampler", False) else None
+    )
     train_loader = DataLoader(
         data.train,
         batch_size=cfg.train.batch_size,
-        shuffle=True,
+        shuffle=sampler is None,
+        sampler=sampler,
         num_workers=cfg.data.num_workers,
         drop_last=drop_last_batch(len(data.train), cfg.train.batch_size, fine_tune),
     )

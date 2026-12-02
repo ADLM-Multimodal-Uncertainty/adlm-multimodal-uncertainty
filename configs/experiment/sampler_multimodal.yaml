@@ -1,0 +1,10 @@
+# @package _global_
+# Baseline recipe with a class-balanced sampler instead of class-weighted cross-entropy.
+# Class weights are off, so the sampler is the only imbalance handling.
+defaults:
+  - baseline_multimodal
+
+name: sampler_multimodal
+train:
+  class_weight_power: 0.0
+  balanced_sampler: true

@@ -1,0 +1,12 @@
+# @package _global_
+# Baseline recipe with focal loss (gamma = 2) instead of class-weighted cross-entropy.
+# Class weights are off, so focal loss is the only imbalance handling.
+defaults:
+  - baseline_multimodal
+
+name: focal_multimodal
+train:
+  class_weight_power: 0.0
+  loss:
+    _target_: src.losses.FocalLoss
+    gamma: 2.0

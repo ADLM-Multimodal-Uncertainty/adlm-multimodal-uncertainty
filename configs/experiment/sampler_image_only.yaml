@@ -1,0 +1,9 @@
+# @package _global_
+# Image-only partner of sampler_multimodal.
+defaults:
+  - baseline_image_only
+
+name: sampler_image_only
+train:
+  class_weight_power: 0.0
+  balanced_sampler: true

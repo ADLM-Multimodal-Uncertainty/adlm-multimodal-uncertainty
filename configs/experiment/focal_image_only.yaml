@@ -1,0 +1,11 @@
+# @package _global_
+# Image-only partner of focal_multimodal.
+defaults:
+  - baseline_image_only
+
+name: focal_image_only
+train:
+  class_weight_power: 0.0
+  loss:
+    _target_: src.losses.FocalLoss
+    gamma: 2.0

@@ -6,6 +6,7 @@ epochs: 30
 batch_size: 32
 weighted_loss: true
 class_weight_power: 1.0   # 0 = unweighted ratios, 0.5 = square-root, 1 = inverse frequency
+balanced_sampler: false   # true: draw training images with probability 1 / class count
 monitor: val_loss          # minimized; val_nll and val_brier are also minimized monitors
 early_stopping_patience: 8
 early_stopping_min_delta: 0.0

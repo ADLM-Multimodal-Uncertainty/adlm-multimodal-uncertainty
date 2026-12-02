@@ -164,12 +164,15 @@ Validation and test are resized and normalized.
 - Label smoothing (`+train.loss.label_smoothing=0.1`; the `+` adds a key the YAML does not
   list): **Available**
 - Softened (square-root) class weights: **Not implemented**
-- Focal loss: **Not implemented**
+- Focal loss, gamma 2, without class weights (`experiment=focal_image_only` /
+  `focal_multimodal`, `src.losses.FocalLoss`): **Available**
 - Class-balanced loss (effective number of samples), LDAM: **Not implemented**
 
 ### D2. Sampling
 - Plain shuffling: **Current**
-- Oversampling with a weighted random sampler: **Not implemented**
+- Oversampling with a weighted random sampler, probability 1 / class count, without class
+  weights (`train.balanced_sampler=true`; `experiment=sampler_image_only` /
+  `sampler_multimodal`): **Available**
 - Undersampling of majority classes: **Not implemented**
 - Class-balanced batches: **Not implemented**
 
